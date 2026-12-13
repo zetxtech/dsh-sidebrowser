@@ -7,7 +7,7 @@ const query = async (h, method, input = {}) => {
   assert.equal(result.ok, true, result.error)
   return result.value
 }
-const toolsFor = client => hostHarness({}, async (_platform, _provider, method, input) => client.provider.query(method, input, { sessionId: 'A' }))
+const toolsFor = (client, config = {}) => hostHarness(config, async (_platform, _provider, method, input) => client.provider.query(method, input, { sessionId: 'A' }))
 const exec = () => ({ agent: {}, signal: new AbortController().signal })
 
 test('HTS reproduction: native type + auto observation keeps the original submit ref and prioritizes its form', async () => {
@@ -36,7 +36,7 @@ test('HTS reproduction: native type + auto observation keeps the original submit
 
 test('scoped text/html/elements/snapshot exclude unrelated menus and honor the selected root and cap', async () => {
   const h = clientHarness('<nav><a href="/noise">MenuNoise</a></nav><main id="area"><h1>Mission</h1><form><input name="answer"><button>Check</button></form></main>')
-  const host = toolsFor(h)
+  const host = toolsFor(h, { allowHtmlRead: true })
   try {
     const read = args => host.tools.get('browser_read').execute({ selector: '#area', ...args }, exec())
     assert.ok(!(await read({ mode: 'text' })).text.includes('MenuNoise'))
@@ -95,7 +95,7 @@ test('ref registry is bounded and does not silently retarget an evicted referenc
 })
 
 test('eval budget propagates and timeout reports possible ongoing side effects without replay', async () => {
-  const calls = [], host = hostHarness({}, async (_platform, _provider, method, input) => { calls.push({ method, input }); return { transportVersion: 1, ok: true, value: {} } })
+  const calls = [], host = hostHarness({ enableEval: true }, async (_platform, _provider, method, input) => { calls.push({ method, input }); return { transportVersion: 1, ok: true, value: {} } })
   try {
     await host.tools.get('browser_eval').execute({ code: '1', timeoutMs: 99999 }, exec())
     assert.equal(calls[0].input.timeoutMs, 30000)

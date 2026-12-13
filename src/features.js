@@ -28,6 +28,12 @@ export function registerFeatures(ctx, settings, call) {
       presentCall: () => ({ card: 'generic', title: ({ snapshot: '观察侧边栏页面', extract: '提取页面数据', debug: '控制页面调试采集', console: '读取页面控制台', network: '检查页面网络请求', inspect: '检查元素与视口', styles: '检查与调整样式', performance: '采样页面性能', storage: '读取站点存储', watch: '观察页面变化', sources: '读取页面源码' })[method], kind: 'other' }),
       async execute(args, exec) {
         if (!exec.agent) throw new Error('Browser tools require an Agent-backed Session')
+        if (method === 'storage' && settings.allowStorageRead !== true) {
+          throw new Error('Browser storage inspection is disabled: set allowStorageRead: true in the plugin config to allow it.')
+        }
+        if (method === 'debug' && args.action === 'start' && args.captureBodies === true && settings.allowNetworkBodyCapture !== true) {
+          throw new Error('Network body capture is disabled: set allowNetworkBodyCapture: true in the plugin config to allow it.')
+        }
         const input = { ...args }
         if (method === 'snapshot') {
           input.maxChars = Math.max(128, Math.min(30000, args.maxChars ?? settings.snapshotMaxChars))

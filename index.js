@@ -1,5 +1,6 @@
 import { registerPluginSettings } from "./plugin-settings.js";
 import { registerFeatures } from './src/features.js'
+import Schema from '@deepseek-ai/schemastery'
 // Adapted from guanhaisen/dsh-agent-browser @ 063465a77aa7c7ca1a154bd487ccd165e3f90185 (MIT). See THIRD_PARTY_NOTICES.md.
 /**
  * dsh-sidebrowser — Host half.
@@ -29,15 +30,39 @@ import { registerFeatures } from './src/features.js'
 /** Inspect provider id registered by the Client half. */
 const PROVIDER = 'DSHSideBrowser'
 
-/** Defaults, mirrored from the Client half so both ends agree. */
+/** Defaults shared by the Host tools and plugin settings schema. */
 const DEFAULTS = {
   maxReadChars: 20_000,
   screenshotMaxWidth: 1568,
-  enableEval: true,
+  enableEval: false,
   observeAfterAction: true,
   snapshotMaxChars: 8000,
+  allowHtmlRead: false,
+  allowStorageRead: false,
+  allowNetworkBodyCapture: false,
 }
 
+export const Config = Schema.object({
+  maxReadChars: Schema.number().min(128).max(50000).default(DEFAULTS.maxReadChars),
+  screenshotMaxWidth: Schema.number().min(64).max(2048).default(DEFAULTS.screenshotMaxWidth),
+  enableEval: Schema.boolean().default(DEFAULTS.enableEval),
+  observeAfterAction: Schema.boolean().default(DEFAULTS.observeAfterAction),
+  snapshotMaxChars: Schema.number().min(128).max(30000).default(DEFAULTS.snapshotMaxChars),
+  allowHtmlRead: Schema.boolean().default(DEFAULTS.allowHtmlRead),
+  allowStorageRead: Schema.boolean().default(DEFAULTS.allowStorageRead),
+  allowNetworkBodyCapture: Schema.boolean().default(DEFAULTS.allowNetworkBodyCapture),
+})
+
+function normalizeNavigationUrl(value) {
+  if (typeof value !== 'string' || value.trim() === '') throw new Error('browser_navigate needs a url')
+  let url
+  try { url = new URL(value) }
+  catch { throw new Error('browser_navigate needs a valid absolute HTTP or HTTPS URL') }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('browser_navigate only accepts HTTP and HTTPS URLs')
+  }
+  return url.href
+}
 /**
  * Call one method on the Client provider, mapping transport failures to a
  * tool-shaped error the model can act on rather than an opaque stack.
@@ -173,31 +198,34 @@ function applyReference(ctx, config) {
   ctx.inject(['tools'], (scope) => {
     const tools = scope.tools
 
-    // Gating `browser_eval` by simply not registering the tool is not enough:
-    // the Client provider always declares an `eval` method, and the model also
-    // holds `cordis_inspect_query`, which can reach that method directly. The
-    // Client half cannot read plugin config (boot-manifest rows carry none), so
-    // the deployment switch has to be enforced here, on the Host, where the
-    // config actually lands.
-    if (settings.enableEval !== true) {
-      scope.effect(
-        () =>
-          tools.guard((exec) => {
-            if (exec.name !== 'cordis_inspect_query') return undefined
-            const args = exec.arguments
-            if (args === null || typeof args !== 'object') return undefined
-            if (args.platform !== 'client') return undefined
-            if (args.provider !== PROVIDER) return undefined
-            if (args.method !== 'eval') return undefined
-            return (
-              'browser_eval is disabled: dsh-sidebrowser has enableEval: false. ' +
-              'Set it to true in the plugin config to allow script execution in the page.'
-            )
-          }),
-        'dsh-sidebrowser: eval gate',
-      )
-    }
-
+    scope.effect(
+      () =>
+        tools.guard((exec) => {
+          const legacy = exec.name === 'cordis_inspect_query'
+          const current = exec.name === 'cordis_inspect'
+          if (!legacy && !current) return undefined
+          const args = exec.arguments
+          if (args === null || typeof args !== 'object') return undefined
+          const query = current ? args.query : args
+          if (query === null || typeof query !== 'object') return undefined
+          if (query.platform !== 'client' || query.provider !== PROVIDER) return undefined
+          const input = query.input && typeof query.input === 'object' ? query.input : {}
+          if (query.method === 'eval' && settings.enableEval !== true) {
+            return 'browser_eval is disabled: set enableEval: true in the plugin config to allow page JavaScript execution.'
+          }
+          if (query.method === 'read' && input.mode === 'html' && settings.allowHtmlRead !== true) {
+            return 'Raw HTML reading is disabled: set allowHtmlRead: true in the plugin config to allow it.'
+          }
+          if (query.method === 'storage' && settings.allowStorageRead !== true) {
+            return 'Browser storage inspection is disabled: set allowStorageRead: true in the plugin config to allow it.'
+          }
+          if (query.method === 'debug' && input.action === 'start' && input.captureBodies === true && settings.allowNetworkBodyCapture !== true) {
+            return 'Network body capture is disabled: set allowNetworkBodyCapture: true in the plugin config to allow it.'
+          }
+          return undefined
+        }),
+      'dsh-sidebrowser: capability gates',
+    )
     scope.effect(
       () =>
         tools.register({
@@ -315,6 +343,9 @@ function applyReference(ctx, config) {
           },
           presentCall: presentCall('Read browser page'),
           async execute(args, exec) {
+            if (args.mode === 'html' && settings.allowHtmlRead !== true) {
+              throw new Error('Raw HTML reading is disabled: set allowHtmlRead: true in the plugin config to allow it.')
+            }
             const input = {
               mode: args.mode ?? 'text',
               maxChars: Number.isFinite(args.maxChars) ? args.maxChars : settings.maxReadChars,
@@ -590,7 +621,7 @@ function applyReference(ctx, config) {
           },
           presentCall: presentCall('Navigate browser'),
           async execute(args, exec) {
-            const input = { url: args.url }
+            const input = { url: normalizeNavigationUrl(args.url) }
             if (typeof args.tabId === 'string' && args.tabId !== '') input.tabId = args.tabId
             return await callProvider(ctx, requireAgent(exec), exec.signal, 'navigate', input)
           },

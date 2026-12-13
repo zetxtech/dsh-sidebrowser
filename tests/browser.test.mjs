@@ -119,12 +119,14 @@ test('action result includes an actual follow-up observation; empty input is pre
   assert.equal(result.observation.text, 'Updated')
 })
 
-test('eval-disabled deployment blocks the browser tool and the raw Inspect tool route', async () => {
-  const h = hostHarness({ enableEval: false })
+test('disabled browser capabilities are blocked through both Cordis Inspect tool generations', async () => {
+  const h = hostHarness()
   await assert.rejects(h.tools.get('browser_eval').execute({ code: '1' }, { agent: {} }), /disabled/)
-  assert.ok(h.guards.some(guard => guard({ name: 'cordis_inspect_query', arguments: { platform: 'client', provider: 'DSHSideBrowser', method: 'eval' } })))
+  const legacy = h.guards.map(guard => guard({ name: 'cordis_inspect_query', arguments: { platform: 'client', provider: 'DSHSideBrowser', method: 'eval' } })).find(Boolean)
+  const current = h.guards.map(guard => guard({ name: 'cordis_inspect', arguments: { query: { platform: 'client', provider: 'DSHSideBrowser', method: 'eval' } } })).find(Boolean)
+  assert.match(legacy, /enableEval/)
+  assert.match(current, /enableEval/)
 })
-
 test('a missing compositor frame is diagnosed before sending native input', async () => {
   const h = clientHarness('<button>Save</button>')
   try {

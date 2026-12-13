@@ -2,7 +2,7 @@
 // by scripts/build.mjs; they run in the selected guest, never in the DSH host.
 
 export function pageExtract(kind, selector, limit, maxChars, options = {}) {
-  const result = { url: location.href, title: document.title || '', kind, items: [], truncated: false }
+  const result = { url: pageRedactURL(location.href), title: document.title || '', kind, items: [], truncated: false }
   let remaining = Math.max(128, Math.min(50000, maxChars || 10000))
   const count = Math.max(1, Math.min(kind === 'tables' ? 10 : 200, Math.floor(limit || 50)))
   let cellBudget = 2000
@@ -21,7 +21,7 @@ export function pageExtract(kind, selector, limit, maxChars, options = {}) {
   for (const el of nodes) {
     if (!pageVisible(el)) continue
     if (result.items.length >= count || remaining <= 0) { result.truncated = true; break }
-    if (kind === 'links') result.items.push({ text: text(el.innerText || el.textContent), href: text(el.href || el.getAttribute('href'), 2000) })
+    if (kind === 'links') result.items.push({ text: text(el.innerText || el.textContent), href: text(pageRedactURL(el.href || el.getAttribute('href'), location.href), 2000) })
     else if (kind === 'headings') result.items.push({ level: Number(el.tagName.slice(1)) || 0, text: text(el.innerText || el.textContent) })
     else if (kind === 'list') result.items.push({ text: text(el.innerText || el.textContent) })
     else {
@@ -53,7 +53,8 @@ export function pageSnapshot(maxChars, maxElements, options = {}) {
   const frames = pageScopedNodes(scope.root, 'iframe,frame').slice(0, 30).map((el, index) => {
     let readable = false
     try { readable = !!el.contentDocument?.documentElement } catch {}
-    return { index, title: (el.getAttribute('title') || '').slice(0, 200), src: (el.getAttribute('src') || '').slice(0, 2000), readable }
+    const src = el.getAttribute('src') || ''
+    return { index, title: (el.getAttribute('title') || '').slice(0, 200), src: src ? pageRedactURL(src, location.href).slice(0, 2000) : '', readable }
   })
   return {
     ...read, capturedAt: new Date().toISOString(), readyState: document.readyState,

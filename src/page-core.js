@@ -19,8 +19,10 @@ function pageCredentialElement(el) {
 function pageRedactURL(value, base, stripHash = false) {
   const url = base === undefined ? new URL(value) : new URL(value, base)
   url.username = ''; url.password = ''
+  const sensitiveUrlName = name => pageSensitiveName(name) || /^(?:code|state|nonce|sessionid|session_id|sig|signature)$/i.test(name)
+  for (const name of [...url.searchParams.keys()]) if (sensitiveUrlName(name)) url.searchParams.set(name, '[redacted]')
   if (stripHash) url.hash = ''
-  for (const name of [...url.searchParams.keys()]) if (pageSensitiveName(name)) url.searchParams.set(name, '[redacted]')
+  else if (/(?:^|[&?#])(?:password|passwd|secret|access[_-]?token|refresh[_-]?token|id[_-]?token|token|authorization|cookie|api[-_]?key|code|state|nonce|sessionid|session_id|sig|signature)=/i.test(url.hash)) url.hash = '#[redacted]'
   return url.href
 }
 

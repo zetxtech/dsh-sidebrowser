@@ -78,8 +78,13 @@ function pageInspect(input = {}) {
     catch (error) { return { unavailable: d.text(error.message) } }
   }
   const credentials = pageCredentialElement(el)
-  const attributes = [...el.attributes].slice(0, 40).map(attr => ({ name: attr.name,
-    value: d.sensitive.test(attr.name) || credentials && attr.name === 'value' ? '[redacted]' : d.text(attr.value, 500) }))
+  const attributes = [...el.attributes].slice(0, 40).map(attr => {
+    const name = attr.name.toLowerCase()
+    const value = d.sensitive.test(name) || credentials && name === 'value' ? '[redacted]'
+      : ['href', 'src', 'action', 'formaction', 'poster'].includes(name) ? d.url(attr.value)
+        : d.text(attr.value, 500)
+    return { name: attr.name, value }
+  })
   const ancestors = []
   for (let p = el.parentElement; p && ancestors.length < 8; p = p.parentElement) ancestors.push({ ...d.element(p), rect: d.rect(p), styles: readStyle(p) })
   const { x, y } = pageTargetPoint(geometry, 'clamped-center'), hitTest = pageHitTest(el, { x, y })

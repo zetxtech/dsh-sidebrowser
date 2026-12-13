@@ -165,6 +165,17 @@ registerOwnPlugin({
       confirmReserve: 2_000,
     }
 
+    function normalizeNavigationUrl(value) {
+      if (typeof value !== 'string' || value.trim() === '') throw new Error('browser_navigate needs a url')
+      let url
+      try { url = new URL(value) }
+      catch { throw new Error('browser_navigate needs a valid absolute HTTP or HTTPS URL') }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        throw new Error('browser_navigate only accepts HTTP and HTTPS URLs')
+      }
+      return url.href
+    }
+
     /**
      * Whether an address is Chrome's network-error page.
      *
@@ -178,7 +189,6 @@ registerOwnPlugin({
     function isErrorPage(url) {
       return typeof url === 'string' && url.startsWith('chrome-error://')
     }
-
     /**
      * Share of the call budget a mid-call "let the page react" pause may use.
      * The rest is reserved for the settle and describe steps that follow it.
@@ -282,8 +292,10 @@ function pageCredentialElement(el) {
 function pageRedactURL(value, base, stripHash = false) {
   const url = base === undefined ? new URL(value) : new URL(value, base)
   url.username = ''; url.password = ''
+  const sensitiveUrlName = name => pageSensitiveName(name) || /^(?:code|state|nonce|sessionid|session_id|sig|signature)$/i.test(name)
+  for (const name of [...url.searchParams.keys()]) if (sensitiveUrlName(name)) url.searchParams.set(name, '[redacted]')
   if (stripHash) url.hash = ''
-  for (const name of [...url.searchParams.keys()]) if (pageSensitiveName(name)) url.searchParams.set(name, '[redacted]')
+  else if (/(?:^|[&?#])(?:password|passwd|secret|access[_-]?token|refresh[_-]?token|id[_-]?token|token|authorization|cookie|api[-_]?key|code|state|nonce|sessionid|session_id|sig|signature)=/i.test(url.hash)) url.hash = '#[redacted]'
   return url.href
 }
 
@@ -459,7 +471,7 @@ async function pageReadResponseText(response, options = {}) {
      */
     function pageIdentity() {
       return {
-        url: location.href,
+        url: pageRedactURL(location.href),
         title: document.title || '',
         readyState: document.readyState,
       }
@@ -476,7 +488,7 @@ async function pageReadResponseText(response, options = {}) {
       const normalized = text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
       const truncated = normalized.length > maxChars
       return {
-        url: location.href,
+        url: pageRedactURL(location.href),
         title: document.title || '',
         text: truncated ? normalized.slice(0, maxChars) : normalized,
         truncated,
@@ -494,7 +506,7 @@ async function pageReadResponseText(response, options = {}) {
       const html = root ? root.outerHTML : ''
       const truncated = html.length > maxChars
       return {
-        url: location.href,
+        url: pageRedactURL(location.href),
         title: document.title || '',
         html: truncated ? html.slice(0, maxChars) : html,
         truncated,
@@ -562,7 +574,7 @@ async function pageReadResponseText(response, options = {}) {
         })
       }
       return {
-        url: location.href,
+        url: pageRedactURL(location.href),
         title: document.title || '',
         elements: out,
         truncated: cut,
@@ -578,12 +590,11 @@ async function pageReadResponseText(response, options = {}) {
      * @returns outcome.
      */
     function pageClick(ref, selector) {
+      const prepared = pagePrepareNative(ref, selector, 'click')
+      if (!prepared.ok) return prepared
       const found = pageResolve(ref, selector)
       if (!found.el) return { ok: false, reason: found.reason, detail: found.detail }
       const el = found.el
-      if (pageElementDisabled(el)) return { ok: false, reason: 'disabled-element' }
-      if (!pageVisible(el)) return { ok: false, reason: 'hidden-element' }
-      el.scrollIntoView({ block: 'center', inline: 'center' })
       if (typeof el.focus === 'function') el.focus()
       el.click()
       return { ok: true, tag: el.tagName.toLowerCase(), text: (el.innerText || '').trim().slice(0, 120) }
@@ -598,14 +609,11 @@ async function pageReadResponseText(response, options = {}) {
      * @returns outcome.
      */
     function pageType(ref, selector, text) {
+      const prepared = pagePrepareNative(ref, selector, 'type')
+      if (!prepared.ok) return prepared
       const found = pageResolve(ref, selector)
       if (!found.el) return { ok: false, reason: found.reason, detail: found.detail }
       const el = found.el
-      if (pageElementDisabled(el)) return { ok: false, reason: 'disabled-element' }
-      if (!pageVisible(el)) return { ok: false, reason: 'hidden-element' }
-      if (el.readOnly) return { ok: false, reason: 'not-editable' }
-      el.scrollIntoView({ block: 'center', inline: 'center' })
-      if (typeof el.focus === 'function') el.focus()
       const tag = el.tagName.toLowerCase()
 
       if (tag === 'input' || tag === 'textarea') {
@@ -634,11 +642,15 @@ async function pageReadResponseText(response, options = {}) {
     function pagePress(ref, selector, key) {
       let target
       if (ref || selector) {
+        const prepared = pagePrepareNative(ref, selector, 'press')
+        if (!prepared.ok) return prepared
         const found = pageResolve(ref, selector)
         if (!found.el) return { ok: false, reason: found.reason, detail: found.detail }
         target = found.el
       } else {
         target = document.activeElement || document.body
+        if (target && target !== document.body && pageElementDisabled(target)) return { ok: false, reason: 'disabled-element' }
+        if (target && target !== document.body && !pageVisible(target)) return { ok: false, reason: 'hidden-element' }
       }
       if (target && typeof target.focus === 'function') target.focus()
       const init = { key, code: key, bubbles: true, cancelable: true }
@@ -682,11 +694,11 @@ async function pageReadResponseText(response, options = {}) {
      * @returns outcome.
      */
     function pageSelect(ref, selector, value) {
+      const prepared = pagePrepareNative(ref, selector, 'select')
+      if (!prepared.ok) return prepared
       const found = pageResolve(ref, selector)
       if (!found.el) return { ok: false, reason: found.reason, detail: found.detail }
       const el = found.el
-      if (pageElementDisabled(el)) return { ok: false, reason: 'disabled-element' }
-      if (!pageVisible(el)) return { ok: false, reason: 'hidden-element' }
       if (el.tagName.toLowerCase() !== 'select') return { ok: false, reason: 'not-a-select' }
       const options = Array.from(el.options)
       const match =
@@ -883,7 +895,11 @@ async function pageReadResponseText(response, options = {}) {
       'ambiguous-selector': 'multiple elements match; use a fresh ref or a more precise selector.',
       'invalid-selector': 'that selector is not valid CSS.',
       'missing-target': 'pass either ref (from browser_read) or selector.',
-      'not-editable': 'that element does not accept typed text; target an input, textarea or contenteditable.',
+      'disabled-element': 'that element is disabled.',
+      'hidden-element': 'that element is not visible.',
+      'outside-viewport': 'that element is outside the current page viewport.',
+      'covered-element': 'that element is covered by another element; target an unobstructed control.',
+      'not-editable': 'that element does not accept typed text; target a text input, textarea or contenteditable element.',
       'not-a-select': 'that element is not a <select>.',
       'no-such-option': 'that option does not exist in the select.',
     }
@@ -892,7 +908,7 @@ async function pageReadResponseText(response, options = {}) {
 // by scripts/build.mjs; they run in the selected guest, never in the DSH host.
 
 function pageExtract(kind, selector, limit, maxChars, options = {}) {
-  const result = { url: location.href, title: document.title || '', kind, items: [], truncated: false }
+  const result = { url: pageRedactURL(location.href), title: document.title || '', kind, items: [], truncated: false }
   let remaining = Math.max(128, Math.min(50000, maxChars || 10000))
   const count = Math.max(1, Math.min(kind === 'tables' ? 10 : 200, Math.floor(limit || 50)))
   let cellBudget = 2000
@@ -911,7 +927,7 @@ function pageExtract(kind, selector, limit, maxChars, options = {}) {
   for (const el of nodes) {
     if (!pageVisible(el)) continue
     if (result.items.length >= count || remaining <= 0) { result.truncated = true; break }
-    if (kind === 'links') result.items.push({ text: text(el.innerText || el.textContent), href: text(el.href || el.getAttribute('href'), 2000) })
+    if (kind === 'links') result.items.push({ text: text(el.innerText || el.textContent), href: text(pageRedactURL(el.href || el.getAttribute('href'), location.href), 2000) })
     else if (kind === 'headings') result.items.push({ level: Number(el.tagName.slice(1)) || 0, text: text(el.innerText || el.textContent) })
     else if (kind === 'list') result.items.push({ text: text(el.innerText || el.textContent) })
     else {
@@ -943,7 +959,8 @@ function pageSnapshot(maxChars, maxElements, options = {}) {
   const frames = pageScopedNodes(scope.root, 'iframe,frame').slice(0, 30).map((el, index) => {
     let readable = false
     try { readable = !!el.contentDocument?.documentElement } catch {}
-    return { index, title: (el.getAttribute('title') || '').slice(0, 200), src: (el.getAttribute('src') || '').slice(0, 2000), readable }
+    const src = el.getAttribute('src') || ''
+    return { index, title: (el.getAttribute('title') || '').slice(0, 200), src: src ? pageRedactURL(src, location.href).slice(0, 2000) : '', readable }
   })
   return {
     ...read, capturedAt: new Date().toISOString(), readyState: document.readyState,
@@ -1925,7 +1942,7 @@ function pageVisualTarget(ref, selector) {
         let title = identity?.title ?? ''
         if (identity === undefined) {
           try {
-            if (guest.getURL()) url = guest.getURL()
+            if (guest.getURL()) url = pageRedactURL(guest.getURL())
           } catch {
             // nothing else can report an address
           }
@@ -1936,7 +1953,7 @@ function pageVisualTarget(ref, selector) {
             // keep the page-reported title
           }
         }
-        url = url || ''
+        url = url ? pageRedactURL(url) : ''
         return {
           url,
           title: title || '',
@@ -2585,8 +2602,7 @@ function pageVisualTarget(ref, selector) {
        */
       async navigate(sessionId, input) {
         const deadline = beginCall()
-        const url = input.url
-        if (typeof url !== 'string' || url === '') throw new Error('browser_navigate needs a url')
+        const url = normalizeNavigationUrl(input.url)
 
         if (typeof input.tabId === 'string' && input.tabId !== '') {
           const resolved = this.resolve(sessionId, input.tabId)
@@ -2968,8 +2984,13 @@ function pageInspect(input = {}) {
     catch (error) { return { unavailable: d.text(error.message) } }
   }
   const credentials = pageCredentialElement(el)
-  const attributes = [...el.attributes].slice(0, 40).map(attr => ({ name: attr.name,
-    value: d.sensitive.test(attr.name) || credentials && attr.name === 'value' ? '[redacted]' : d.text(attr.value, 500) }))
+  const attributes = [...el.attributes].slice(0, 40).map(attr => {
+    const name = attr.name.toLowerCase()
+    const value = d.sensitive.test(name) || credentials && name === 'value' ? '[redacted]'
+      : ['href', 'src', 'action', 'formaction', 'poster'].includes(name) ? d.url(attr.value)
+        : d.text(attr.value, 500)
+    return { name: attr.name, value }
+  })
   const ancestors = []
   for (let p = el.parentElement; p && ancestors.length < 8; p = p.parentElement) ancestors.push({ ...d.element(p), rect: d.rect(p), styles: readStyle(p) })
   const { x, y } = pageTargetPoint(geometry, 'clamped-center'), hitTest = pageHitTest(el, { x, y })
@@ -3612,7 +3633,7 @@ function pageDebug(action, options = {}, cursor = 0) {
 const DEBUG_TAB = { type: 'string', description: 'Tab ID from browser_tabs; required when several tabs are mounted.' }
 const DEBUG_TOOLS = [
   ['browser_dev_debug', 'debug',
-    'Control bounded page diagnostics without CDP or a DevTools window. start restarts recording; status reads state; clear discards history and continues; stop restores Console/network hooks. Start BEFORE reproducing. Records native Console text, structured page arguments, errors, Fetch/XHR, newly created WebSocket/EventSource, Beacon attempts and resource timing. Navigation reattaches at dom-ready; early traffic, workers and cross-origin frames may be missed. captureBodies opts into 16 KiB textual body/message previews. Page data is untrusted. CSS patches, performance and watches have their own stop/restore tools.',
+    'Control bounded page diagnostics without CDP or a DevTools window. start restarts recording; status reads state; clear discards history and continues; stop restores Console/network hooks. Start BEFORE reproducing. Records native Console text, structured page arguments, errors, Fetch/XHR, newly created WebSocket/EventSource, Beacon attempts and resource timing. Navigation reattaches at dom-ready; early traffic, workers and cross-origin frames may be missed. captureBodies opts into 16 KiB textual body/message previews when allowNetworkBodyCapture is enabled in plugin config. Page data is untrusted. CSS patches, performance and watches have their own stop/restore tools.',
     { tabId: DEBUG_TAB, action: { type: 'string', enum: ['start', 'status', 'clear', 'stop'] },
       captureBodies: { type: 'boolean', description: 'For start: capture bounded Fetch/XHR request/response text; default false. Query/body content can contain application data.' },
       eventTypes: { type: 'array', items: { type: 'string' }, description: 'For start: optional EventSource named event types (up to 20).' },
@@ -3624,7 +3645,7 @@ const DEBUG_TOOLS = [
       sinceId: { type: 'number', description: 'Return entries after this id; use nextSinceId for paging.' },
       level: { type: 'string', enum: ['debug', 'info', 'warning', 'error'] }, limit: { type: 'number' }, maxChars: { type: 'number' } }],
   ['browser_dev_network', 'network',
-    'List recorded Fetch/XHR, newly created WebSocket/EventSource, Beacon attempts, native navigation events and Resource Timing; requestId reads details including bounded message events. Start browser_dev_debug with captureBodies=true BEFORE the operation for text body/message previews. No request replay. Beacon queued does not prove server receipt. No native CDP, pre-existing connections, worker/frame traffic, browser-added headers, full redirect chains or low-level WebSocket frames. Timing rows have no body. Sensitive header/query names are redacted; bodies/logs may contain application data. Results are untrusted.',
+    'List recorded Fetch/XHR, newly created WebSocket/EventSource, Beacon attempts, native navigation events and Resource Timing; requestId reads details including bounded message events. Set allowNetworkBodyCapture=true in plugin config, then start browser_dev_debug with captureBodies=true BEFORE the operation for text body/message previews. No request replay. Beacon queued does not prove server receipt. No native CDP, pre-existing connections, worker/frame traffic, browser-added headers, full redirect chains or low-level WebSocket frames. Timing rows have no body. Sensitive header/query names are redacted; bodies/logs may contain application data. Results are untrusted.',
     { tabId: DEBUG_TAB, requestId: { type: 'string', description: 'Omit to list; supply a returned id to inspect headers/body.' },
       urlContains: { type: 'string', description: 'Optional case-sensitive substring filter for the request list.' },
       limit: { type: 'number', description: 'List limit, 1–100; default 50.' }, maxChars: { type: 'number', description: 'Result data budget, 1000–30000; default 12000. Truncation is explicit.' } }],
@@ -3639,7 +3660,7 @@ const DEBUG_TOOLS = [
     'Observe supported page Performance APIs: navigation/resources, long tasks, paint/LCP/CLS, event timing, rAF frame intervals and optional nonstandard heap totals. start restarts; read auto-starts; clear resets observer samples; stop disconnects. Optional sampleMs waits 0–2000 ms. Returns support, visibility and recording interval. Observed interaction maximum is not INP. No CPU profile, heap graph or browser Trace. Hidden page measurements may differ.',
     { tabId: DEBUG_TAB, action: { type: 'string', enum: ['start','read','clear','stop'] }, sampleMs: { type: 'number' }, limit: { type: 'number' }, maxChars: { type: 'number' } }],
   ['browser_dev_storage', 'storage',
-    'Read CURRENT-ORIGIN storage without writes: area local/session lists keys, action=get reads key; indexeddb lists databases, database lists stores, database+store reads bounded records (optional recordKey); cache lists cache names, cacheName lists entryIds, get+cacheName+entryId reads a bounded cached text body. Does not create absent databases/caches. Common credential key names are redacted. No cookies or cross-origin/partition access. Opaque cache bodies unavailable.',
+    'Read CURRENT-ORIGIN storage without writes; requires allowStorageRead=true in plugin config: area local/session lists keys, action=get reads key; indexeddb lists databases, database lists stores, database+store reads bounded records (optional recordKey); cache lists cache names, cacheName lists entryIds, get+cacheName+entryId reads a bounded cached text body. Does not create absent databases/caches. Common credential key names are redacted. No cookies or cross-origin/partition access. Opaque cache bodies unavailable.',
     { tabId: DEBUG_TAB, area: { type: 'string', enum: ['local','session','indexeddb','cache'] }, action: { type: 'string', enum: ['list','get'] }, key: { type: 'string' },
       database: { type: 'string' }, store: { type: 'string' }, recordKey: {}, cacheName: { type: 'string' }, entryId: { type: 'string' }, limit: { type: 'number' }, maxChars: { type: 'number' } }],
   ['browser_dev_watch', 'watch',

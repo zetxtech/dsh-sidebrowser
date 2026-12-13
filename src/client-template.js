@@ -105,6 +105,17 @@ window.__ModuleLoader__.load({
       confirmReserve: 2_000,
     }
 
+    function normalizeNavigationUrl(value) {
+      if (typeof value !== 'string' || value.trim() === '') throw new Error('browser_navigate needs a url')
+      let url
+      try { url = new URL(value) }
+      catch { throw new Error('browser_navigate needs a valid absolute HTTP or HTTPS URL') }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        throw new Error('browser_navigate only accepts HTTP and HTTPS URLs')
+      }
+      return url.href
+    }
+
     /**
      * Whether an address is Chrome's network-error page.
      *
@@ -118,7 +129,6 @@ window.__ModuleLoader__.load({
     function isErrorPage(url) {
       return typeof url === 'string' && url.startsWith('chrome-error://')
     }
-
     /**
      * Share of the call budget a mid-call "let the page react" pause may use.
      * The rest is reserved for the settle and describe steps that follow it.
@@ -209,7 +219,7 @@ window.__ModuleLoader__.load({
      */
     function pageIdentity() {
       return {
-        url: location.href,
+        url: pageRedactURL(location.href),
         title: document.title || '',
         readyState: document.readyState,
       }
@@ -226,7 +236,7 @@ window.__ModuleLoader__.load({
       const normalized = text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
       const truncated = normalized.length > maxChars
       return {
-        url: location.href,
+        url: pageRedactURL(location.href),
         title: document.title || '',
         text: truncated ? normalized.slice(0, maxChars) : normalized,
         truncated,
@@ -244,7 +254,7 @@ window.__ModuleLoader__.load({
       const html = root ? root.outerHTML : ''
       const truncated = html.length > maxChars
       return {
-        url: location.href,
+        url: pageRedactURL(location.href),
         title: document.title || '',
         html: truncated ? html.slice(0, maxChars) : html,
         truncated,
@@ -312,7 +322,7 @@ window.__ModuleLoader__.load({
         })
       }
       return {
-        url: location.href,
+        url: pageRedactURL(location.href),
         title: document.title || '',
         elements: out,
         truncated: cut,
@@ -328,12 +338,11 @@ window.__ModuleLoader__.load({
      * @returns outcome.
      */
     function pageClick(ref, selector) {
+      const prepared = pagePrepareNative(ref, selector, 'click')
+      if (!prepared.ok) return prepared
       const found = pageResolve(ref, selector)
       if (!found.el) return { ok: false, reason: found.reason, detail: found.detail }
       const el = found.el
-      if (pageElementDisabled(el)) return { ok: false, reason: 'disabled-element' }
-      if (!pageVisible(el)) return { ok: false, reason: 'hidden-element' }
-      el.scrollIntoView({ block: 'center', inline: 'center' })
       if (typeof el.focus === 'function') el.focus()
       el.click()
       return { ok: true, tag: el.tagName.toLowerCase(), text: (el.innerText || '').trim().slice(0, 120) }
@@ -348,14 +357,11 @@ window.__ModuleLoader__.load({
      * @returns outcome.
      */
     function pageType(ref, selector, text) {
+      const prepared = pagePrepareNative(ref, selector, 'type')
+      if (!prepared.ok) return prepared
       const found = pageResolve(ref, selector)
       if (!found.el) return { ok: false, reason: found.reason, detail: found.detail }
       const el = found.el
-      if (pageElementDisabled(el)) return { ok: false, reason: 'disabled-element' }
-      if (!pageVisible(el)) return { ok: false, reason: 'hidden-element' }
-      if (el.readOnly) return { ok: false, reason: 'not-editable' }
-      el.scrollIntoView({ block: 'center', inline: 'center' })
-      if (typeof el.focus === 'function') el.focus()
       const tag = el.tagName.toLowerCase()
 
       if (tag === 'input' || tag === 'textarea') {
@@ -384,11 +390,15 @@ window.__ModuleLoader__.load({
     function pagePress(ref, selector, key) {
       let target
       if (ref || selector) {
+        const prepared = pagePrepareNative(ref, selector, 'press')
+        if (!prepared.ok) return prepared
         const found = pageResolve(ref, selector)
         if (!found.el) return { ok: false, reason: found.reason, detail: found.detail }
         target = found.el
       } else {
         target = document.activeElement || document.body
+        if (target && target !== document.body && pageElementDisabled(target)) return { ok: false, reason: 'disabled-element' }
+        if (target && target !== document.body && !pageVisible(target)) return { ok: false, reason: 'hidden-element' }
       }
       if (target && typeof target.focus === 'function') target.focus()
       const init = { key, code: key, bubbles: true, cancelable: true }
@@ -432,11 +442,11 @@ window.__ModuleLoader__.load({
      * @returns outcome.
      */
     function pageSelect(ref, selector, value) {
+      const prepared = pagePrepareNative(ref, selector, 'select')
+      if (!prepared.ok) return prepared
       const found = pageResolve(ref, selector)
       if (!found.el) return { ok: false, reason: found.reason, detail: found.detail }
       const el = found.el
-      if (pageElementDisabled(el)) return { ok: false, reason: 'disabled-element' }
-      if (!pageVisible(el)) return { ok: false, reason: 'hidden-element' }
       if (el.tagName.toLowerCase() !== 'select') return { ok: false, reason: 'not-a-select' }
       const options = Array.from(el.options)
       const match =
@@ -633,7 +643,11 @@ window.__ModuleLoader__.load({
       'ambiguous-selector': 'multiple elements match; use a fresh ref or a more precise selector.',
       'invalid-selector': 'that selector is not valid CSS.',
       'missing-target': 'pass either ref (from browser_read) or selector.',
-      'not-editable': 'that element does not accept typed text; target an input, textarea or contenteditable.',
+      'disabled-element': 'that element is disabled.',
+      'hidden-element': 'that element is not visible.',
+      'outside-viewport': 'that element is outside the current page viewport.',
+      'covered-element': 'that element is covered by another element; target an unobstructed control.',
+      'not-editable': 'that element does not accept typed text; target a text input, textarea or contenteditable element.',
       'not-a-select': 'that element is not a <select>.',
       'no-such-option': 'that option does not exist in the select.',
     }
@@ -1565,7 +1579,7 @@ window.__ModuleLoader__.load({
         let title = identity?.title ?? ''
         if (identity === undefined) {
           try {
-            if (guest.getURL()) url = guest.getURL()
+            if (guest.getURL()) url = pageRedactURL(guest.getURL())
           } catch {
             // nothing else can report an address
           }
@@ -1576,7 +1590,7 @@ window.__ModuleLoader__.load({
             // keep the page-reported title
           }
         }
-        url = url || ''
+        url = url ? pageRedactURL(url) : ''
         return {
           url,
           title: title || '',
@@ -2225,8 +2239,7 @@ window.__ModuleLoader__.load({
        */
       async navigate(sessionId, input) {
         const deadline = beginCall()
-        const url = input.url
-        if (typeof url !== 'string' || url === '') throw new Error('browser_navigate needs a url')
+        const url = normalizeNavigationUrl(input.url)
 
         if (typeof input.tabId === 'string' && input.tabId !== '') {
           const resolved = this.resolve(sessionId, input.tabId)

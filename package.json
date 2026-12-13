@@ -1,7 +1,6 @@
 {
   "name": "dsh-sidebrowser",
   "version": "0.4.4",
-  "private": true,
   "type": "module",
   "description": "DSH 官方侧边栏浏览器：结构化观察、原生输入、页面开发诊断与操作后复核。",
   "main": "./index.js",
@@ -58,16 +57,18 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AsakuraAOI/dsh-sidebrowser.git"
+    "url": "git+https://github.com/zetxtech/dsh-sidebrowser.git"
   },
-  "homepage": "https://github.com/AsakuraAOI/dsh-sidebrowser#readme",
+  "homepage": "https://github.com/zetxtech/dsh-sidebrowser#readme",
   "bugs": {
-    "url": "https://github.com/AsakuraAOI/dsh-sidebrowser/issues"
+    "url": "https://github.com/zetxtech/dsh-sidebrowser/issues"
   },
   "keywords": [
     "dsh",
     "dsh-plugin",
-    "deepseek-harness"
+    "deepseek-harness",
+    "browser-agent",
+    "electron"
   ],
   "pluginPage": {
     "name": "dsh-sidebrowser",
@@ -86,5 +87,9 @@
       "session-md-export": "导出选项",
       "kasumiflow": "学习事务与课程资料"
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
   }
 }

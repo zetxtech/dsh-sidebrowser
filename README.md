@@ -7,7 +7,7 @@
 ## 安装
 
 ```sh
-dsh plugin --profile desktop add dsh-sidebrowser@0.4.5
+dsh plugin --profile desktop add dsh-sidebrowser@0.4.6
 ```
 
 安装后重启 DSH Desktop，并确认插件已启用。

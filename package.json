@@ -1,6 +1,6 @@
 {
   "name": "dsh-sidebrowser",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "type": "module",
   "description": "DSH 官方侧边栏浏览器：结构化观察、原生输入、页面开发诊断与操作后复核。",
   "main": "./index.js",
